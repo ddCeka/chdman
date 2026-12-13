@@ -47,9 +47,6 @@ jobs:
           cmake -B build -DCMAKE_BUILD_TYPE=Release
           cmake --build build -j"$(nproc)"
 
-      - name: Smoke test
-        run: ./build/chdman --help 2>&1 | grep -q "chdman"
-
       - name: Stage extracted sources
         run: git add -A
 

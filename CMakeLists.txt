@@ -1,103 +1,203 @@
-cmake_minimum_required(VERSION 3.15)
-project("chdman")
-set(build_version "0.288")
-set(vcs_revision "mame0288")
-#cd ../mame && git describe --dirty
+cmake_minimum_required(VERSION 3.20)
+project(chdman LANGUAGES C CXX)
 
-set(CMAKE_BUILD_TYPE Release CACHE STRING "Choose the type of build." FORCE)
+if(MINGW)
+    set(CMAKE_CXX_STANDARD_LIBRARIES "${CMAKE_CXX_STANDARD_LIBRARIES} -static -static-libgcc -static-libstdc++ -Wl,-Bstatic")
+endif()
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_C_STANDARD 99)
+
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
+if(DEFINED ENV{PREFIX})
+    list(APPEND CMAKE_PREFIX_PATH "$ENV{PREFIX}")
+endif()
 
 if(WIN32)
-	add_compile_definitions(
-		X64_WINDOWS_ABI
-		CRLF=3
-		OSD_WINDOWS
-		_CRT_NONSTDC_NO_DEPRECATE
-		_CRT_SECURE_NO_DEPRECATE
-		_CRT_STDIO_LEGACY_WIDE_SPECIFIERS
-		XML_STATIC
-	)
+    set(ZLIB_USE_STATIC_LIBS ON)
+endif()
+find_package(ZLIB QUIET)
+if(NOT ZLIB_FOUND)
+    include(FetchContent)
+    set(ZLIB_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+    FetchContent_Declare(zlib
+        URL https://github.com/madler/zlib/archive/refs/tags/v1.3.1.tar.gz
+        DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+    FetchContent_MakeAvailable(zlib)
+    if(NOT TARGET ZLIB::ZLIB)
+        add_library(ZLIB::ZLIB ALIAS zlibstatic)
+    endif()
+endif()
+
+find_package(Threads REQUIRED)
+
+if(UNIX AND NOT APPLE AND NOT ANDROID)
+    find_library(UTIL_LIBRARY util REQUIRED)
+endif()
+
+file(GLOB LZMA_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/vendor/lzma/C/*.c)
+add_library(lzma STATIC ${LZMA_SOURCES})
+target_include_directories(lzma PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/vendor/lzma)
+target_compile_definitions(lzma PUBLIC Z7_PPMD_SUPPORT Z7_ST)
+
+find_package(FLAC QUIET)
+if(TARGET FLAC::FLAC)
+    set(CHDMAN_FLAC_LIB FLAC::FLAC)
 else()
-	add_compile_definitions(
-		CRLF=2
-		SDLMAME_UNIX
-		SDLMAME_SDL2
-		_FILE_OFFSET_BITS=64
-		__STDC_CONSTANT_MACROS
-		__STDC_FORMAT_MACROS
-		__STDC_LIMIT_MACROS
-	)
+    set(BUILD_CXXLIBS OFF CACHE BOOL "" FORCE)
+    set(BUILD_PROGRAMS OFF CACHE BOOL "" FORCE)
+    set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+    set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
+    set(BUILD_DOCS OFF CACHE BOOL "" FORCE)
+    set(WITH_OGG OFF CACHE BOOL "" FORCE)
+    set(INSTALL_MANPAGES OFF CACHE BOOL "" FORCE)
+    set(INSTALL_PKGCONFIG_MODULES OFF CACHE BOOL "" FORCE)
+    set(INSTALL_CMAKE_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
+    add_subdirectory(vendor/flac)
+    set(CHDMAN_FLAC_LIB FLAC)
 endif()
 
-if(APPLE)	# Alternatively, could target OSX >= 10.13
-    add_compile_options(-faligned-allocation)
-endif()
-
-function(addprojectflags)
-	if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-		# Upstream MAME enforces strict lifetime-dse limits on optimized structures
-		set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wsuggest-override -flifetime-dse=1" PARENT_SCOPE)
-	endif()
-endfunction()
-
-if(NOT MSVC)
-	# -fno-strict-aliasing preserves raw memory block reading logic 
-	# -ffp-contract=off prevents subchannel float optimization variations
-	set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -O3 -fno-strict-aliasing -ffp-contract=off")
-	set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -O3 -fno-strict-aliasing -ffp-contract=off")
+find_package(zstd QUIET)
+if(TARGET zstd::libzstd_static)
+    set(CHDMAN_ZSTD_LIB zstd::libzstd_static)
+elseif(TARGET zstd::libzstd_shared)
+    set(CHDMAN_ZSTD_LIB zstd::libzstd_shared)
 else()
-	set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} /O2 /fp:precise")
-	set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} /O2 /fp:precise")
+    set(ZSTD_BUILD_PROGRAMS OFF CACHE BOOL "" FORCE)
+    set(ZSTD_BUILD_CONTRIB OFF CACHE BOOL "" FORCE)
+    set(ZSTD_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+    set(ZSTD_BUILD_SHARED OFF CACHE BOOL "" FORCE)
+    set(ZSTD_BUILD_STATIC ON CACHE BOOL "" FORCE)
+    add_subdirectory(vendor/zstd/build/cmake)
+    set(CHDMAN_ZSTD_LIB libzstd_static)
 endif()
 
-add_subdirectory(cmake_subdirs)
+find_package(utf8proc QUIET)
+if(NOT TARGET utf8proc)
+    find_path(UTF8PROC_INCLUDE_DIR utf8proc.h)
+    find_library(UTF8PROC_LIBRARY utf8proc)
+    if(UTF8PROC_INCLUDE_DIR AND UTF8PROC_LIBRARY)
+        add_library(utf8proc UNKNOWN IMPORTED)
+        set_target_properties(utf8proc PROPERTIES
+            IMPORTED_LOCATION "${UTF8PROC_LIBRARY}"
+            INTERFACE_INCLUDE_DIRECTORIES "${UTF8PROC_INCLUDE_DIR}"
+        )
+    else()
+        set(UTF8PROC_INSTALL OFF CACHE BOOL "" FORCE)
+        set(UTF8PROC_ENABLE_TESTING OFF CACHE BOOL "" FORCE)
+        add_subdirectory(vendor/utf8proc)
+    endif()
+endif()
 
-#chdman
 add_executable(chdman
-	${CMAKE_SOURCE_DIR}/src/tools/chdman.cpp
-	${CMAKE_SOURCE_DIR}/src/version.cpp
+    src/chdman.cpp
+
+    src/util/chd.cpp
+    src/util/chdcodec.cpp
+    src/util/huffman.cpp
+    src/util/flac.cpp
+    src/util/avhuff.cpp
+    src/util/aviio.cpp
+    src/util/bitmap.cpp
+    src/util/palette.cpp
+    src/util/vbiparse.cpp
+    src/util/hashing.cpp
+    src/util/hash.cpp
+    src/util/md5.cpp
+    src/util/strformat.cpp
+    src/util/path.cpp
+    src/util/corefile.cpp
+    src/util/corealloc.cpp
+    src/util/corestr.cpp
+    src/util/coreutil.cpp
+    src/util/ioprocs.cpp
+    src/util/ioprocsstream.cpp
+    src/util/ioprocsfilter.cpp
+    src/util/unicode.cpp
+    src/util/timeconv.cpp
+    src/util/cdrom.cpp
+    src/util/dvdrom.cpp
+    src/util/vecstream.cpp
+
+    src/osd/osdcore.cpp
+    src/osd/osdsync.cpp
+    src/osd/strconv.cpp
+
+    src/version.cpp
 )
 
 target_include_directories(chdman PRIVATE
-	${CMAKE_SOURCE_DIR}/src/osd
-	${CMAKE_SOURCE_DIR}/src/lib/util
-	${CMAKE_SOURCE_DIR}/3rdparty/expat/lib
-	${CMAKE_SOURCE_DIR}/3rdparty/lzma/C
-	${CMAKE_SOURCE_DIR}/3rdparty/zlib
-	${CMAKE_SOURCE_DIR}/3rdparty/zstd/lib
-	${CMAKE_SOURCE_DIR}/3rdparty/flac/include
-	${CMAKE_SOURCE_DIR}/3rdparty/utf8proc
+    src
+    src/util
+    src/osd
+    vendor
 )
-set_property(TARGET chdman PROPERTY CXX_STANDARD 20)
+
+if(WIN32)
+    target_sources(chdman PRIVATE
+        src/osd/winfile.cpp
+        src/osd/winptty.cpp
+        src/osd/winsocket.cpp
+        src/osd/windir.cpp
+        src/osd/winutil.cpp
+        src/osd/osdlib_win.cpp
+    )
+    target_compile_definitions(chdman PRIVATE
+        CRLF=3
+        UNICODE
+        _UNICODE
+        NOMINMAX
+        WIN32_LEAN_AND_MEAN
+        _CRT_SECURE_NO_WARNINGS
+    )
+else()
+    target_sources(chdman PRIVATE
+        src/osd/posixfile.cpp
+        src/osd/posixsocket.cpp
+        src/osd/posixptty.cpp
+        src/osd/osdlib_mini.cpp
+    )
+    target_compile_definitions(chdman PRIVATE CRLF=2)
+endif()
 
 target_compile_definitions(chdman PRIVATE
-	BARE_BUILD_VERSION="${build_version}"
-	BARE_VCS_REVISION="${vcs_revision}"
-	NDEBUG
+    _FILE_OFFSET_BITS=64
+    _GNU_SOURCE
 )
 
-target_link_libraries(chdman PRIVATE utils ocore_sdl 7z flac zstd zlib expat utf8proc)
-
-if(UNIX)
-	target_link_libraries(chdman PRIVATE pthread util)
-elseif(WIN32)
-	target_link_libraries(chdman PRIVATE utils) #circular dependency bs Windows only.
-	target_link_libraries(chdman PRIVATE
-		user32
-		winmm
-		advapi32
-		shlwapi
-		wsock32
-		ws2_32
-		psapi
-		iphlpapi
-		shell32
-		userenv
-	)
+if(CMAKE_CXX_BYTE_ORDER STREQUAL "LITTLE_ENDIAN")
+    target_compile_definitions(chdman PRIVATE LSB_FIRST)
+elseif(NOT CMAKE_CXX_BYTE_ORDER)
+    include(TestBigEndian)
+    test_big_endian(CHDMAN_BIG_ENDIAN)
+    if(CHDMAN_BIG_ENDIAN EQUAL 0)
+        target_compile_definitions(chdman PRIVATE LSB_FIRST)
+    endif()
 endif()
 
-if(MINGW)
-	set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -static")
+target_link_libraries(chdman PRIVATE
+    ZLIB::ZLIB
+    lzma
+    ${CHDMAN_FLAC_LIB}
+    ${CHDMAN_ZSTD_LIB}
+    utf8proc
+    Threads::Threads
+)
+
+if(UTIL_LIBRARY)
+    target_link_libraries(chdman PRIVATE ${UTIL_LIBRARY})
 endif()
+
+if(WIN32)
+    target_link_libraries(chdman PRIVATE ws2_32 shlwapi)
+    if(MSVC)
+        target_link_libraries(chdman PRIVATE Synchronization)
+    endif()
+endif()
+
+install(TARGETS chdman RUNTIME DESTINATION bin)

@@ -1,19 +1,39 @@
-TERMUX_PKG_HOMEPAGE=https://github.com/ddCeka/chdman
-TERMUX_PKG_DESCRIPTION="chdman standalone"
-TERMUX_PKG_LICENSE="GPL-2.0"
-TERMUX_PKG_LICENSE_FILE="COPYING"
-TERMUX_PKG_MAINTAINER="@ddCeka"
-TERMUX_PKG_VERSION="0.288"
-TERMUX_PKG_SRCURL="https://github.com/ddCeka/chdman/archive/refs/tags/${TERMUX_PKG_VERSION}.tar.gz"
-TERMUX_PKG_SHA256=7e966220480c6680e4ee86f564822f73756999de7fdc0bfa85859d963f237c53
-TERMUX_PKG_BUILD_IN_SRC=true
+#!/usr/bin/env bash
+set -euo pipefail
 
-termux_step_make() {
-	cmake -B build -G Ninja
-	cmake --build build
-}
+VERSION="0.289"
+PKG_NAME="chdman"
+ARCH="aarch64"
+PKG_DIR="build-pkg"
+PREFIX_PATH="$PKG_DIR/data/data/com.termux/files/usr"
+DEB_FILE="${PKG_NAME}_${VERSION}_${ARCH}.deb"
 
-termux_step_make_install() {
-	install -Dm700 -t $TERMUX_PREFIX/bin build/${TERMUX_PKG_NAME}
-	install -Dm644 -t $TERMUX_PREFIX/share/man/man1 man/${TERMUX_PKG_NAME}.1
-}
+rm -rf "$PKG_DIR"
+mkdir -p "$PKG_DIR/DEBIAN" \
+         "$PREFIX_PATH/bin" \
+         "$PREFIX_PATH/share/man/man1" \
+         "$PREFIX_PATH/share/doc/chdman"
+
+cp build/chdman "$PREFIX_PATH/bin/chdman"
+cp man/chdman.1.gz "$PREFIX_PATH/share/man/man1"
+cp README.md "$PREFIX_PATH/share/doc/chdman"
+
+chmod 755 "$PREFIX_PATH/bin/"* \
+          "$PKG_DIR/DEBIAN"
+
+INSTALLED_SIZE=$(du -sk "$PKG_DIR/data" | cut -f1)
+
+command cat <<EOF > "$PKG_DIR/DEBIAN/control"
+Package: ${PKG_NAME}
+Version: ${VERSION}
+Architecture: ${ARCH}
+Maintainer: ${MAINTAINER:-$(git config user.name 2>/dev/null || echo "termux")}
+Installed-Size: ${INSTALLED_SIZE}
+Depends: libflac, utf8proc, zlib, zstd
+Section: utils
+Priority: optional
+Description: chdman standalone
+EOF
+
+dpkg-deb --build --root-owner-group "$PKG_DIR" "$DEB_FILE"
+echo "Built: $DEB_FILE"

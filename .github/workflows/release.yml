@@ -1,0 +1,181 @@
+name: Release
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x86_64
+            os: ubuntu-latest
+          - name: linux-arm64
+            os: ubuntu-24.04-arm
+          - name: macos-arm64
+            os: macos-latest
+          - name: macos-x86_64
+            os: macos-15-intel
+          - name: windows-x86_64
+            os: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zlib1g-dev
+
+      - name: Configure (Unix)
+        if: runner.os != 'Windows'
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build (Unix)
+        if: runner.os != 'Windows'
+        run: cmake --build build --parallel
+
+      - name: Smoke test (Unix)
+        if: runner.os != 'Windows'
+        run: |
+          set -euo pipefail
+          ./build/chdman --help 2>&1 | grep -q "chdman"
+
+      - name: Round-trip test (Unix)
+        if: runner.os != 'Windows'
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          head -c 1048576 /dev/urandom > "$work/raw.bin"
+          ./build/chdman createraw -i "$work/raw.bin" -o "$work/raw.chd" -us 512 -f
+          ./build/chdman verify -i "$work/raw.chd"
+          ./build/chdman extractraw -i "$work/raw.chd" -o "$work/back.bin"
+          cmp "$work/raw.bin" "$work/back.bin"
+          ./build/chdman info -i "$work/raw.chd" | grep -q "Hunk Size"
+          want=$(sha1sum "$work/raw.bin" | cut -d' ' -f1)
+          got=$(./build/chdman info -i "$work/raw.chd" | awk '/Data SHA1:/{print $3}')
+          test "$want" = "$got" || { echo "Data SHA1 $got != $want"; exit 1; }
+          rm -rf "$work"
+
+      - name: CD round-trip test (Unix)
+        if: runner.os != 'Windows'
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          python3 - "$work/disc.bin" <<'PY'
+          import sys
+          sync = bytes([0x00] + [0xFF] * 10 + [0x00])
+          with open(sys.argv[1], 'wb') as fh:
+              for sector in range(64):
+                  sec = bytearray(2352)
+                  sec[0:12] = sync
+                  m, s, fr = sector // 75, sector % 75, 1
+                  sec[12] = (m // 10) << 4 | m % 10
+                  sec[13] = (s // 10) << 4 | s % 10
+                  sec[14] = (fr // 10) << 4 | fr % 10
+                  sec[15] = 1
+                  sec[16:2064] = bytes((sector * 7 + i) & 0xFF for i in range(2048))
+                  fh.write(sec)
+          PY
+          printf 'FILE "disc.bin" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n' > "$work/disc.cue"
+          ./build/chdman createcd -i "$work/disc.cue" -o "$work/disc.chd" -f
+          ./build/chdman verify -i "$work/disc.chd"
+          ./build/chdman extractcd -i "$work/disc.chd" -o "$work/back.cue" -f
+          cmp "$work/disc.bin" "$work/back.bin"
+          rm -rf "$work"
+
+      - name: Package (Unix)
+        if: runner.os != 'Windows'
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp build/chdman README.md COPYING dist/
+          tar -czf chdman-${{ matrix.name }}.tar.gz -C dist .
+
+      - name: Configure (Windows)
+        if: runner.os == 'Windows'
+        run: cmake -B build -A x64
+
+      - name: Build (Windows)
+        if: runner.os == 'Windows'
+        run: cmake --build build --config Release --parallel
+
+      - name: Smoke test (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          $help = & build/Release/chdman.exe --help 2>&1 | Out-String
+          if ($help -notmatch 'chdman') { Write-Error 'chdman --help failed'; exit 1 }
+
+      - name: Round-trip test (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          $work = Join-Path $env:RUNNER_TEMP 'chd-roundtrip'
+          New-Item -ItemType Directory -Force -Path $work | Out-Null
+          $bytes = New-Object byte[] 1048576
+          [System.Random]::new(1234).NextBytes($bytes)
+          [System.IO.File]::WriteAllBytes("$work\raw.bin", $bytes)
+          & build/Release/chdman.exe createraw -i "$work\raw.bin" -o "$work\raw.chd" -us 512 -f
+          if ($LASTEXITCODE -ne 0) { Write-Error 'createraw failed'; exit 1 }
+          & build/Release/chdman.exe verify -i "$work\raw.chd"
+          if ($LASTEXITCODE -ne 0) { Write-Error 'verify failed'; exit 1 }
+          & build/Release/chdman.exe extractraw -i "$work\raw.chd" -o "$work\back.bin"
+          if ($LASTEXITCODE -ne 0) { Write-Error 'extractraw failed'; exit 1 }
+          if ((Get-FileHash "$work\raw.bin").Hash -ne (Get-FileHash "$work\back.bin").Hash) {
+            Write-Error 'round-trip hash mismatch'
+            exit 1
+          }
+
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item build\Release\chdman.exe dist\
+          Copy-Item README.md dist\
+          Copy-Item COPYING dist\
+          Compress-Archive dist\* chdman-${{ matrix.name }}.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chdman-${{ matrix.name }}
+          path: |
+            chdman-*.tar.gz
+            chdman-*.zip
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Generate SHA256 checksums
+        working-directory: dist
+        run: sha256sum chdman-* > SHA256SUMS.txt
+
+      - uses: softprops/action-gh-release@v3
+        with:
+          files: dist/*
+          generate_release_notes: true

@@ -1,5 +1,6 @@
 /build/
 *.o
+/build-pkg/
 /build-win/
 /dist/
 *.zip

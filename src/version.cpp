@@ -1,1 +1,1 @@
-extern const char build_version[] = "mame0289 (0.289)";
+extern const char build_version[] = "0.289 (922fe76)";

@@ -54,4 +54,3 @@ a project using Visual C++.
 
 The compiled executable will require ZSTD DLL which is available at
 `visual\VS2010\bin\$(Platform)_$(Configuration)\libzstd.dll`. 
-

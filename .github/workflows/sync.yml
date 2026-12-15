@@ -20,7 +20,7 @@ jobs:
 
       - name: Clone MAME (sparse)
         run: |
-          git clone --depth 1 --filter=blob:none --sparse \
+          git clone --depth 1 --no-single-branch --filter=blob:none --sparse \
             https://github.com/mamedev/mame.git /tmp/mame
           cd /tmp/mame
           git sparse-checkout set \
@@ -46,6 +46,7 @@ jobs:
         run: |
           cmake -B build -DCMAKE_BUILD_TYPE=Release
           cmake --build build -j"$(nproc)"
+          rm -rf build
 
       - name: Stage extracted sources
         run: git add -A
@@ -62,8 +63,8 @@ jobs:
       - name: Commit if updated
         if: steps.diff.outputs.changed == 'true'
         run: |
-          MAME_TAG=$(cd /tmp/mame && git describe --tags --abbrev=0 2>/dev/null || git rev-parse --short HEAD)
+          VERSION=$(sed -n 's/.*"\(.*\)".*/\1/p' src/version.cpp)
           git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git commit -m "sync: update from MAME ${MAME_TAG}"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "sync: update from MAME ${VERSION}"
           git push

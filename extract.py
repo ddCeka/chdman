@@ -14,12 +14,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-# ---------------------------------------------------------------------------
-# Exact file list. Destination (relative to output dir) -> source (relative
-# to MAME root). This list is what was verified to build; keep it in sync with
-# CMakeLists.txt.
-# ---------------------------------------------------------------------------
-
+# This list is what was verified to build; keep it in sync with CMakeLists.txt.
 SOURCES: dict[str, str] = {
     # the tool itself
     "src/chdman.cpp": "src/tools/chdman.cpp",
@@ -72,9 +67,6 @@ OSD_FILES = [
 ]
 
 # src/osd/modules/file -> src/osd
-# MAME keeps the platform file backends here (the old src/osd/windows/winfile.cpp
-# location no longer exists).  Both POSIX and Windows backends are extracted so
-# the tree builds on every host.
 OSD_FILE_MODULES = [
     "posixfile.cpp", "posixfile.h", "posixptty.cpp", "posixsocket.cpp",
     "winfile.cpp", "winfile.h", "winptty.cpp", "winsocket.cpp", "windir.cpp",
@@ -130,9 +122,22 @@ def previous_release(path: Path) -> str:
     return ""
 
 
-def write_version(path: Path, commit: str, release: str) -> None:
+def format_release(release: str) -> str:
+    """Convert 'mame0289' -> '0.289', leave other formats intact."""
+    if release.startswith("mame0") and release[4:].isdigit():
+        return f"0.{release[5:]}"
+    return release
+
+
+def write_version(path: Path, commit: str, release: str, exact_tag: bool = False) -> None:
     short = commit[:7] if commit else "unknown"
-    label = f"{release} ({short})" if release else f"{short} (standalone extraction)"
+    clean_rel = format_release(release)
+    if clean_rel and exact_tag:
+        label = clean_rel
+    elif clean_rel:
+        label = f"{clean_rel} ({short})"
+    else:
+        label = f"{short} (standalone)"
     path.write_text(
         f'extern const char build_version[] = "{label}";\n'
     )
@@ -182,15 +187,23 @@ def main(argv: list[str]) -> int:
             shutil.rmtree(dest)
         shutil.copytree(
             src, dest,
-            ignore=shutil.ignore_patterns(".git", "*.o", "*.obj", "*.a", "*.lib"),
+            ignore=shutil.ignore_patterns(
+                ".git", "*.o", "*.obj", "*.a", "*.lib",
+                "*.flac", "*.wav", "*.ogg", "*.raw",
+                "*.html", "*.pdf", "*.png", "*.svg",
+                "contrib", "examples", "man",
+                "VS2010", "VS_scripts",
+                "CPP", "Asm", "CS", "Java",
+            ),
         )
         vendor_files += sum(1 for p in dest.rglob("*") if p.is_file())
 
     commit = git(mame, "rev-parse", "HEAD")
-    tag = git(mame, "describe", "--tags", "--abbrev=0")
+    exact_tag = git(mame, "describe", "--tags", "--exact-match")
+    tag = exact_tag or git(mame, "describe", "--tags", "--abbrev=0")
     date = git(mame, "show", "-s", "--format=%cs", "HEAD")
     release = tag or previous_release(out / "MAME_VERSION")
-    write_version(out / "src" / "version.cpp", commit, release)
+    write_version(out / "src" / "version.cpp", commit, release, bool(exact_tag))
     write_metadata(out / "MAME_VERSION", commit, release, date)
 
     print("chdman standalone extraction")

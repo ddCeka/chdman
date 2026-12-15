@@ -1,0 +1,12 @@
+# Normalize all line endings to LF
+* text=auto eol=lf
+
+# Keep Windows cmd.exe CRLF
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Binary
+*.flac binary
+*.ico binary
+*.lib binary
+*.a binary

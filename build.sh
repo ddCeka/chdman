@@ -6,7 +6,7 @@ VERSION=$(echo "$RAW_VERSION" | sed -E 's/ \(([^)]+)\)/+git\1/; s/[^a-zA-Z0-9.+~
 VERSION="${VERSION:-0.0.0}"
 
 PKG_NAME="chdman"
-ARCH="${ARCH:-$(dpkg --print-architecture 2>/dev/null || echo "aarch64")}"
+ARCH="${ARCH:-aarch64}"
 PKG_DIR="build-pkg"
 PREFIX_PATH="$PKG_DIR/data/data/com.termux/files/usr"
 DEB_FILE="${PKG_NAME}_${VERSION}_${ARCH}.deb"
@@ -18,11 +18,14 @@ mkdir -p "$PKG_DIR/DEBIAN" \
          "$PREFIX_PATH/share/doc/chdman"
 
 cp build/chdman "$PREFIX_PATH/bin/chdman"
-cp man/chdman.1.gz "$PREFIX_PATH/share/man/man1"
+if [ -f man/chdman.1.gz ]; then
+    cp man/chdman.1.gz "$PREFIX_PATH/share/man/man1"
+elif [ -f man/chdman.1 ]; then
+    gzip -c man/chdman.1 > "$PREFIX_PATH/share/man/man1/chdman.1.gz"
+fi
 cp README.md "$PREFIX_PATH/share/doc/chdman"
 
-chmod 755 "$PREFIX_PATH/bin/"* \
-          "$PKG_DIR/DEBIAN"
+chmod 755 "$PREFIX_PATH/bin/"* "$PKG_DIR/DEBIAN"
 
 INSTALLED_SIZE=$(du -sk "$PKG_DIR/data" | cut -f1)
 

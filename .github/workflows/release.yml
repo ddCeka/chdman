@@ -148,8 +148,63 @@ jobs:
             chdman-*.zip
           if-no-files-found: error
 
+  termux:
+    name: termux-aarch64
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch Termux aarch64 sysroot libraries
+        run: |
+          set -euo pipefail
+          TERMUX_REPO="https://packages.termux.dev/apt/termux-main"
+          mkdir -p /tmp/termux-sysroot /tmp/termux-debs
+
+          curl -sSL "$TERMUX_REPO/dists/stable/main/binary-aarch64/Packages.gz" | gunzip > /tmp/Packages
+
+          for pkg in libflac utf8proc zlib zstd; do
+            filename=$(awk -v p="$pkg" '
+              $0 == "Package: " p { found=1; next }
+              found && /^Filename:/ { print $2; exit }
+              /^$/ { found=0 }
+            ' /tmp/Packages)
+            if [ -n "$filename" ]; then
+              echo "Downloading $pkg -> $filename"
+              curl -sSL "$TERMUX_REPO/$filename" -o "/tmp/termux-debs/${pkg}.deb"
+              dpkg-deb -x "/tmp/termux-debs/${pkg}.deb" /tmp/termux-sysroot
+            fi
+          done
+
+          rm -rf /tmp/termux-sysroot/data/data/com.termux/files/usr/lib/cmake
+
+      - name: Configure and Build (Android NDK -> Termux)
+        env:
+          PREFIX: /tmp/termux-sysroot/data/data/com.termux/files/usr
+        run: |
+          set -euo pipefail
+          cmake -B build \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_LATEST_HOME/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=android-24 \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_EXE_LINKER_FLAGS="-Wl,-rpath=/data/data/com.termux/files/usr/lib"
+
+          cmake --build build --parallel
+          "$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" build/chdman
+
+      - name: Package Termux .deb
+        run: |
+          chmod +x build.sh
+          ARCH=aarch64 ./build.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chdman-termux-aarch64
+          path: chdman_*_aarch64.deb
+          if-no-files-found: error
+
   release:
-    needs: build
+    needs: [build, termux]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     permissions:
@@ -162,7 +217,7 @@ jobs:
 
       - name: Generate SHA256 checksums
         working-directory: dist
-        run: sha256sum chdman-* > SHA256SUMS.txt
+        run: sha256sum chdman* > SHA256SUMS.txt
 
       - uses: softprops/action-gh-release@v3
         with:

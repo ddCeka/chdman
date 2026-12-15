@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VERSION="0.289"
+RAW_VERSION=$(sed -n 's/.*"\(.*\)".*/\1/p' src/version.cpp)
+VERSION=$(echo "$RAW_VERSION" | sed -E 's/ \(([^)]+)\)/+git\1/; s/[^a-zA-Z0-9.+~:-]/-/g')
+VERSION="${VERSION:-0.0.0}"
+
 PKG_NAME="chdman"
-ARCH="aarch64"
+ARCH="${ARCH:-$(dpkg --print-architecture 2>/dev/null || echo "aarch64")}"
 PKG_DIR="build-pkg"
 PREFIX_PATH="$PKG_DIR/data/data/com.termux/files/usr"
 DEB_FILE="${PKG_NAME}_${VERSION}_${ARCH}.deb"
@@ -36,4 +39,5 @@ Description: chdman standalone
 EOF
 
 dpkg-deb --build --root-owner-group "$PKG_DIR" "$DEB_FILE"
+rm -rf "$PKG_DIR"
 echo "Built: $DEB_FILE"

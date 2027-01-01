@@ -136,7 +136,7 @@ jobs:
           Copy-Item COPYING dist\
           Compress-Archive dist\* chdman-${{ matrix.name }}.zip
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: chdman-${{ matrix.name }}
           path: |
@@ -193,7 +193,7 @@ jobs:
           chmod +x build.sh
           ARCH=aarch64 ./build.sh
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: chdman-termux-aarch64
           path: chdman_*_aarch64.deb
